@@ -17,6 +17,9 @@ public partial class TacticsTile : StaticBody3D
     private bool _reachable;
     private bool _attackable;
     private bool _hover;
+    private bool _spellTargetable;
+    private bool _spellAreaPreview;
+    private bool _spellIsBeneficial;
 
     public bool Reachable
     {
@@ -59,6 +62,51 @@ public partial class TacticsTile : StaticBody3D
             }
 
             _hover = value;
+            UpdateVisual();
+        }
+    }
+
+    public bool SpellTargetable
+    {
+        get => _spellTargetable;
+        set
+        {
+            if (_spellTargetable == value)
+            {
+                return;
+            }
+
+            _spellTargetable = value;
+            UpdateVisual();
+        }
+    }
+
+    public bool SpellAreaPreview
+    {
+        get => _spellAreaPreview;
+        set
+        {
+            if (_spellAreaPreview == value)
+            {
+                return;
+            }
+
+            _spellAreaPreview = value;
+            UpdateVisual();
+        }
+    }
+
+    public bool SpellIsBeneficial
+    {
+        get => _spellIsBeneficial;
+        set
+        {
+            if (_spellIsBeneficial == value)
+            {
+                return;
+            }
+
+            _spellIsBeneficial = value;
             UpdateVisual();
         }
     }
@@ -107,8 +155,12 @@ public partial class TacticsTile : StaticBody3D
     {
         PathfindingRoot = null;
         PathfindingDistance = 0.0f;
-        Reachable = false;
-        Attackable = false;
+        _reachable = false;
+        _attackable = false;
+        _spellTargetable = false;
+        _spellAreaPreview = false;
+        _spellIsBeneficial = false;
+        UpdateVisual();
     }
 
     /// <summary>
@@ -149,30 +201,35 @@ public partial class TacticsTile : StaticBody3D
             return;
         }
 
-        _mesh.Visible = _attackable || _reachable || _hover;
+        _mesh.Visible = _spellAreaPreview || _attackable || _spellTargetable || _reachable || _hover;
 
-        if (_hover)
+        if (_spellAreaPreview)
         {
-            if (_reachable)
-            {
-                _mesh.MaterialOverride = TacticsConfig.ReachableHoverMaterial;
-            }
-            else if (_attackable)
-            {
-                _mesh.MaterialOverride = TacticsConfig.HoverAttackableMaterial;
-            }
-            else
-            {
-                _mesh.MaterialOverride = TacticsConfig.HoverMaterial;
-            }
-        }
-        else if (_reachable)
-        {
-            _mesh.MaterialOverride = TacticsConfig.ReachableMaterial;
+            _mesh.MaterialOverride = _spellIsBeneficial
+                ? TacticsConfig.HealAoEMaterial
+                : TacticsConfig.SpellAoEMaterial;
         }
         else if (_attackable)
         {
-            _mesh.MaterialOverride = TacticsConfig.AttackableMaterial;
+            _mesh.MaterialOverride = _hover
+                ? TacticsConfig.HoverAttackableMaterial
+                : TacticsConfig.AttackableMaterial;
+        }
+        else if (_spellTargetable)
+        {
+            _mesh.MaterialOverride = _spellIsBeneficial
+                ? TacticsConfig.HealRangeMaterial
+                : TacticsConfig.SpellRangeMaterial;
+        }
+        else if (_reachable)
+        {
+            _mesh.MaterialOverride = _hover
+                ? TacticsConfig.ReachableHoverMaterial
+                : TacticsConfig.ReachableMaterial;
+        }
+        else if (_hover)
+        {
+            _mesh.MaterialOverride = TacticsConfig.HoverMaterial;
         }
     }
 }

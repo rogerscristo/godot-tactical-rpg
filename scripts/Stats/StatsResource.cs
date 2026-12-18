@@ -43,6 +43,9 @@ public partial class StatsResource : Resource
     [Export]
     public int MaxHealth { get; set; } = 5;
 
+    [Export]
+    public int MaxMp { get; set; } = 60;
+
     [ExportCategory("Offensive")]
     [Export]
     public int AttackRange { get; set; } = 1;

@@ -56,8 +56,17 @@ public partial class TacticsCamera : CharacterBody3D
     private Tween? _quadSnapTween;
     private Tween? _zoomResetTween;
 
+    private float _shakeIntensity;
+    private float _shakeDuration;
+    private float _shakeTimer;
+    private float _fovPunchOffset;
+    private float _fovPunchDuration;
+    private float _fovPunchTimer;
+    private readonly RandomNumberGenerator _rng = new();
+
     public override void _Ready()
     {
+        _rng.Randomize();
         CacheNodes();
         ResolveConfig();
 
@@ -73,6 +82,12 @@ public partial class TacticsCamera : CharacterBody3D
         _quadSnapTween = null;
         _zoomResetTween?.Kill();
         _zoomResetTween = null;
+
+        if (CamNode is not null)
+        {
+            CamNode.HOffset = 0.0f;
+            CamNode.VOffset = 0.0f;
+        }
 
         if (_session?.Camera == this)
         {
@@ -121,7 +136,44 @@ public partial class TacticsCamera : CharacterBody3D
         }
 
         FocusOnTarget();
+        UpdateCameraShake(dt);
         ApplyZoomSmoothing(dt);
+    }
+
+    /// <summary>
+    /// Applies a decaying screen shake offset to the camera node.
+    /// </summary>
+    public void AddShake(float intensity, float duration = 0.25f)
+    {
+        if (intensity <= 0.0f || duration <= 0.0f)
+        {
+            return;
+        }
+
+        float currentStrength = _shakeTimer > 0.0f && _shakeDuration > 0.0f
+            ? _shakeIntensity * (_shakeTimer / _shakeDuration)
+            : 0.0f;
+        if (intensity >= currentStrength)
+        {
+            _shakeIntensity = intensity;
+            _shakeDuration = duration;
+            _shakeTimer = duration;
+        }
+    }
+
+    /// <summary>
+    /// Applies a decaying FOV punch offset layered cleanly over zoom smoothing.
+    /// </summary>
+    public void AddFovPunch(float deltaFov, float duration = 0.22f)
+    {
+        if (Mathf.IsZeroApprox(deltaFov) || duration <= 0.0f)
+        {
+            return;
+        }
+
+        _fovPunchOffset = deltaFov;
+        _fovPunchDuration = duration;
+        _fovPunchTimer = duration;
     }
 
     /// <summary>
@@ -698,19 +750,73 @@ public partial class TacticsCamera : CharacterBody3D
         return nearestQuadrant;
     }
 
+    private void UpdateCameraShake(float delta)
+    {
+        if (CamNode is null)
+        {
+            return;
+        }
+
+        if (_shakeTimer > 0.0f && _shakeDuration > 0.0f)
+        {
+            _shakeTimer = Mathf.Max(0.0f, _shakeTimer - delta);
+            float decay = _shakeTimer / _shakeDuration;
+            float magnitude = _shakeIntensity * decay;
+            CamNode.HOffset = _rng.RandfRange(-magnitude, magnitude);
+            CamNode.VOffset = _rng.RandfRange(-magnitude, magnitude);
+
+            if (_shakeTimer <= 0.0f)
+            {
+                _shakeIntensity = 0.0f;
+                _shakeDuration = 0.0f;
+                CamNode.HOffset = 0.0f;
+                CamNode.VOffset = 0.0f;
+            }
+        }
+    }
+
     private void ApplyZoomSmoothing(float delta)
     {
+        float punchOffset = 0.0f;
+        bool punchActive = _fovPunchTimer > 0.0f && _fovPunchDuration > 0.0f;
+        if (punchActive)
+        {
+            float t = Mathf.Clamp(_fovPunchTimer / _fovPunchDuration, 0.0f, 1.0f);
+            punchOffset = _fovPunchOffset * (t * t);
+            _fovPunchTimer = Mathf.Max(0.0f, _fovPunchTimer - delta);
+        }
+        else if (!Mathf.IsZeroApprox(_fovPunchOffset))
+        {
+            _fovPunchOffset = 0.0f;
+            _fovPunchDuration = 0.0f;
+            if (CamNode is not null && (_zoomResetTween is null || !_zoomResetTween.IsRunning()))
+            {
+                CamNode.Fov = _currentFov;
+            }
+        }
+
+        if (CamNode is null)
+        {
+            return;
+        }
+
         if (_zoomResetTween is not null && _zoomResetTween.IsRunning())
         {
             _currentFov = CamNode.Fov;
             return;
         }
 
+        bool fovChanged = false;
         if (!Mathf.IsEqualApprox(_currentFov, _targetFov))
         {
             float alpha = Mathf.Clamp((_config.ZoomSmoothness * ZoomDeltaSmoothing) * delta, 0.0f, 1.0f);
             _currentFov = Mathf.Lerp(_currentFov, _targetFov, alpha);
-            CamNode.Fov = _currentFov;
+            fovChanged = true;
+        }
+
+        if (fovChanged || punchActive)
+        {
+            CamNode.Fov = Mathf.Clamp(_currentFov + punchOffset, 10.0f, 120.0f);
         }
     }
 }

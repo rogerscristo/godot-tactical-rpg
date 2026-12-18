@@ -30,3 +30,7 @@ addons/debug_menu/plugin.gd
 addons/script-tabs/LICENSE
 addons/script-tabs/plugin.cfg
 addons/script-tabs/plugin.gd
+
+# Generated Android Gradle build template and exported APKs
+android/
+build/

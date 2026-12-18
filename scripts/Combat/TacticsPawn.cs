@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Godot;
 using GodotTacticalRpg.Arena;
 using GodotTacticalRpg.Core;
+using GodotTacticalRpg.Spells;
 using PawnStats = GodotTacticalRpg.Stats.Stats;
 
 namespace GodotTacticalRpg.Combat;
@@ -24,7 +25,9 @@ public partial class TacticsPawn : CharacterBody3D
     private float _waitDelay;
     private bool _canMove = true;
     private bool _canAttack = true;
+    private bool _hasPlayedBasicAttackVfx;
 
+    public TacticsSession? Session { get; set; }
     public PawnStats Stats { get; private set; } = null!;
     public string ExpertiseName { get; private set; } = string.Empty;
     public TacticsPawnSprite Character { get; private set; } = null!;
@@ -137,6 +140,7 @@ public partial class TacticsPawn : CharacterBody3D
     {
         CanMove = true;
         CanAttack = true;
+        _hasPlayedBasicAttackVfx = false;
         UpdateTint();
     }
 
@@ -166,10 +170,17 @@ public partial class TacticsPawn : CharacterBody3D
     {
         LookAtDirection(targetPawn.GlobalPosition - GlobalPosition);
 
+        if (!_hasPlayedBasicAttackVfx)
+        {
+            _hasPlayedBasicAttackVfx = true;
+            Session?.Vfx?.PlayBasicAttack(ExpertiseName, GlobalPosition, targetPawn.GlobalPosition);
+        }
+
         if (CanAttack && _waitDelay > TacticsConfig.MinTimeForAttack / 4.0f)
         {
-            targetPawn.Stats.ApplyToCurrHealth(-Stats.AttackPower);
-            targetPawn.Character.PlayDamageAnimation();
+            targetPawn.Session ??= Session;
+            targetPawn.ApplyDamage(Stats.AttackPower, new Color(1.0f, 0.35f, 0.3f));
+            Session?.Camera?.AddShake(0.08f, 0.16f);
 
             if (DebugLog.DebugEnabled)
             {
@@ -186,7 +197,55 @@ public partial class TacticsPawn : CharacterBody3D
         }
 
         _waitDelay = 0.0f;
+        _hasPlayedBasicAttackVfx = false;
         return true;
+    }
+
+    public void ApplyDamage(int amount, Color? flashColor = null)
+    {
+        if (!IsAlive() || amount <= 0)
+        {
+            return;
+        }
+
+        int finalDamage = amount;
+        if (Stats.ActiveStatus is StatusEffectType.Protect or StatusEffectType.Shell)
+        {
+            finalDamage = Mathf.Max(1, Mathf.RoundToInt(amount * 0.75f));
+        }
+
+        Color tint = flashColor ?? new Color(1.0f, 0.35f, 0.3f);
+        Stats.ApplyToCurrHealth(-finalDamage);
+        Character.PlayDamageAnimation();
+        Character.FlashColor(tint);
+        Session?.Vfx?.SpawnFloatingText(GlobalPosition + Vector3.Up * 1.4f, $"-{finalDamage}", tint);
+    }
+
+    public void ApplyHeal(int amount)
+    {
+        if (!IsAlive() || amount <= 0)
+        {
+            return;
+        }
+
+        Color emerald = new(0.25f, 1.0f, 0.55f);
+        Stats.ApplyToCurrHealth(amount);
+        Character.FlashColor(emerald);
+        Session?.Vfx?.SpawnFloatingText(GlobalPosition + Vector3.Up * 1.4f, $"+{amount}", emerald);
+    }
+
+    public void ApplyStatusEffect(StatusEffectType status, int duration)
+    {
+        if (!IsAlive() || status == StatusEffectType.None || duration <= 0)
+        {
+            return;
+        }
+
+        Stats.ApplyStatus(status, duration);
+        Session?.Vfx?.SyncStatusAura(this, status);
+        Color statusColor = GetStatusColor(status);
+        Character.FlashColor(statusColor, 0.22f);
+        Session?.Vfx?.SpawnFloatingText(GlobalPosition + Vector3.Up * 1.7f, status.ToString().ToUpperInvariant(), statusColor, 0.9f);
     }
 
     public void MoveAlongPath(float delta)
@@ -206,6 +265,11 @@ public partial class TacticsPawn : CharacterBody3D
             IsJumping = Mathf.Abs(toTarget.Y) > TacticsConfig.MinHeightToJump;
             _isDescending = toTarget.Y < -TacticsConfig.MinHeightToJump;
             _fallSpeed = 0.0f;
+
+            if (IsJumping && !_isDescending)
+            {
+                Session?.Vfx?.PlayJump(GlobalPosition);
+            }
         }
 
         if (_isDescending)
@@ -299,8 +363,19 @@ public partial class TacticsPawn : CharacterBody3D
 
     private void CompleteWaypoint(Vector3 targetPos)
     {
+        bool wasAirborne = IsJumping || _isDescending;
         GlobalPosition = targetPos;
         PathfindingQueue.Dequeue();
+
+        if (wasAirborne)
+        {
+            Session?.Vfx?.PlayLand(targetPos);
+        }
+        else
+        {
+            Session?.Vfx?.PlayFootstep(targetPos);
+        }
+
         ResetMovementState();
         CheckMovementCompletion();
     }
@@ -330,6 +405,10 @@ public partial class TacticsPawn : CharacterBody3D
 
         if (currentHealth <= 0)
         {
+            Stats.ClearStatus();
+            Session?.Vfx?.SyncStatusAura(this, StatusEffectType.None);
+            Session?.Vfx?.PlayDeathBurst(GlobalPosition, GetParent() is TacticsOpponent);
+
             CollisionLayer = 0;
             CollisionMask = 0;
             ShowPawnStats(false);
@@ -337,10 +416,26 @@ public partial class TacticsPawn : CharacterBody3D
             PathfindingQueue.Clear();
             ResetMovementState();
             IsMoving = false;
+            _hasPlayedBasicAttackVfx = false;
             _tileRay.Enabled = false;
             Visible = false;
         }
     }
+
+    private static Color GetStatusColor(StatusEffectType status) => status switch
+    {
+        StatusEffectType.Burn => new Color(1.0f, 0.45f, 0.15f),
+        StatusEffectType.Freeze => new Color(0.45f, 0.85f, 1.0f),
+        StatusEffectType.Shock => new Color(1.0f, 0.92f, 0.25f),
+        StatusEffectType.Poison => new Color(0.62f, 0.95f, 0.25f),
+        StatusEffectType.Haste => new Color(0.35f, 0.95f, 1.0f),
+        StatusEffectType.Protect => new Color(0.95f, 0.82f, 0.3f),
+        StatusEffectType.Shell => new Color(0.45f, 0.72f, 1.0f),
+        StatusEffectType.Regen => new Color(0.3f, 1.0f, 0.55f),
+        StatusEffectType.Doom => new Color(0.8f, 0.2f, 0.95f),
+        StatusEffectType.Slow => new Color(0.7f, 0.6f, 0.85f),
+        _ => Colors.White
+    };
 
     private void UpdateTint()
     {

@@ -3,6 +3,7 @@ using GodotTacticalRpg.Camera;
 using GodotTacticalRpg.Combat;
 using GodotTacticalRpg.Controls;
 using GodotTacticalRpg.Core;
+using GodotTacticalRpg.Vfx;
 
 namespace GodotTacticalRpg;
 
@@ -17,6 +18,7 @@ public partial class Main : Node
     private Node3D _world = null!;
     private Control _mapSelector = null!;
     private Button _demoMapButton = null!;
+    private string? _currentLevelName;
 
     public TacticsSession Session { get; } = new();
 
@@ -33,11 +35,37 @@ public partial class Main : Node
         controls.BindSession(Session);
 
         _demoMapButton.GrabFocus();
+        VfxShowcaseRunner.TryAttach(this);
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is InputEventKey keyEvent
+            && keyEvent.Pressed
+            && !keyEvent.Echo
+            && keyEvent.Keycode == Key.R
+            && _currentLevelName is not null)
+        {
+            RestartLevel();
+            GetViewport()?.SetInputAsHandled();
+        }
     }
 
     public void OnLoadMap0Pressed()
     {
         LoadLevel("test");
+    }
+
+    /// <summary>
+    /// Reloads the currently active level from scratch, resetting units, turns,
+    /// MP/status state, and VFX.
+    /// </summary>
+    public void RestartLevel()
+    {
+        if (_currentLevelName is not null)
+        {
+            LoadLevel(_currentLevelName);
+        }
     }
 
     public void UnloadLevel()
@@ -56,6 +84,7 @@ public partial class Main : Node
     public void LoadLevel(string levelName)
     {
         UnloadLevel();
+        _currentLevelName = levelName;
 
         string levelPath = $"res://assets/maps/level/{levelName}_level.tscn";
         PackedScene? levelScene = GD.Load<PackedScene>(levelPath);

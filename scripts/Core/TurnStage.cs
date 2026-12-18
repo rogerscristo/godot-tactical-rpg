@@ -12,7 +12,11 @@ public enum PlayerTurnStage
     MovePawn = 4,
     DisplayTargets = 5,
     SelectAttackTarget = 6,
-    Attack = 7
+    Attack = 7,
+    SelectSpell = 8,
+    DisplaySpellTargets = 9,
+    SelectSpellTarget = 10,
+    CastSpell = 11
 }
 
 /// <summary>
@@ -24,5 +28,6 @@ public enum OpponentTurnStage
     ChaseNearestEnemy = 1,
     WaitForMovement = 2,
     ChooseTarget = 3,
-    Attack = 4
+    Attack = 4,
+    CastSpell = 5
 }

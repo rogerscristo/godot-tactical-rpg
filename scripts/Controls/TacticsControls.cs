@@ -3,6 +3,8 @@ using Godot;
 using GodotTacticalRpg.Arena;
 using GodotTacticalRpg.Combat;
 using GodotTacticalRpg.Core;
+using GodotTacticalRpg.Spells;
+using GodotTacticalRpg.Vfx;
 
 namespace GodotTacticalRpg.Controls;
 
@@ -25,13 +27,22 @@ public partial class TacticsControls : Control
     public TacticsPawn? CurrPawn { get; set; }
 
     private TacticsSession? _session;
+    private HBoxContainer? _hbox;
     private VBoxContainer? _actionsContainer;
     private Button? _moveButton;
     private Button? _attackButton;
+    private Button? _magicButton;
     private Button? _waitButton;
     private Button? _skipTurnButton;
     private Button? _cancelButton;
     private Button[] _actionButtons = [];
+    private PanelContainer? _spellPickerPanel;
+    private Label? _spellHeaderLabel;
+    private Button? _grimoireToggleButton;
+    private VBoxContainer? _spellListContainer;
+    private Label? _spellDescLabel;
+    private TacticsPawn? _spellPickerPawn;
+    private bool _spellPickerGrimoireState;
     private InputHints? _hints;
     private TextureRect? _controllerHintsRect;
     private InputCapture? _inputCapture;
@@ -51,13 +62,16 @@ public partial class TacticsControls : Control
 
         Config ??= new TacticsControlsResource();
 
+        _hbox = GetNodeOrNull<HBoxContainer>("HBox");
         _actionsContainer = GetNodeOrNull<VBoxContainer>("%Actions");
         _moveButton = _actionsContainer?.GetNodeOrNull<Button>("Move");
         _attackButton = _actionsContainer?.GetNodeOrNull<Button>("Attack");
+        _magicButton = _actionsContainer?.GetNodeOrNull<Button>("Magic");
         _waitButton = _actionsContainer?.GetNodeOrNull<Button>("Wait");
         _skipTurnButton = _actionsContainer?.GetNodeOrNull<Button>("Debug_next_turn");
         _cancelButton = _actionsContainer?.GetNodeOrNull<Button>("Cancel");
         _actionButtons = CollectActionButtons();
+        BuildSpellPickerUi();
 
         _hints = GetNodeOrNull<InputHints>("%Hints");
         _controllerHintsRect = GetNodeOrNull<TextureRect>("%ControllerHints");
@@ -96,6 +110,10 @@ public partial class TacticsControls : Control
     public override void _ExitTree()
     {
         DisconnectActionButtons();
+        if (_grimoireToggleButton is not null)
+        {
+            _grimoireToggleButton.Toggled -= OnGrimoireToggled;
+        }
 
         if (_session is not null)
         {
@@ -147,7 +165,23 @@ public partial class TacticsControls : Control
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_session is null || !@event.IsActionPressed("ui_cancel"))
+        if (_session is null)
+        {
+            return;
+        }
+
+        if (@event is InputEventKey keyEvent
+            && keyEvent.Pressed
+            && !keyEvent.Echo
+            && keyEvent.Keycode == Key.G
+            && _session.PlayerStage is PlayerTurnStage.SelectSpell or PlayerTurnStage.SelectSpellTarget)
+        {
+            SetGrimoireMode(!_session.GrimoireMode);
+            GetViewport()?.SetInputAsHandled();
+            return;
+        }
+
+        if (!@event.IsActionPressed("ui_cancel"))
         {
             return;
         }
@@ -156,7 +190,10 @@ public partial class TacticsControls : Control
             or PlayerTurnStage.ShowMovements
             or PlayerTurnStage.SelectLocation
             or PlayerTurnStage.DisplayTargets
-            or PlayerTurnStage.SelectAttackTarget)
+            or PlayerTurnStage.SelectAttackTarget
+            or PlayerTurnStage.SelectSpell
+            or PlayerTurnStage.DisplaySpellTargets
+            or PlayerTurnStage.SelectSpellTarget)
         {
             OnCancelPressed();
             GetViewport()?.SetInputAsHandled();
@@ -191,8 +228,11 @@ public partial class TacticsControls : Control
         {
             _session.CurrPawn = null;
             _session.AttackablePawn = null;
+            _session.SelectedSpell = null;
+            _session.SpellTargetTile = null;
         }
 
+        HideSpellPicker();
         _tileMarkersDirty = true;
         SetActionsMenuVisibility(false, null);
     }
@@ -228,6 +268,12 @@ public partial class TacticsControls : Control
             }
         }
 
+        if (_spellPickerPanel is { Visible: true }
+            && _spellPickerPanel.GetGlobalRect().HasPoint(mousePos))
+        {
+            return true;
+        }
+
         if (_hints is { Visible: true }
             && _controllerHintsRect is { Visible: true }
             && _controllerHintsRect.GetGlobalRect().HasPoint(mousePos))
@@ -256,6 +302,7 @@ public partial class TacticsControls : Control
         if (pawn is null || !GodotObject.IsInstanceValid(pawn))
         {
             _actionsContainer.Visible = false;
+            HideSpellPicker();
             _lastMenuStage = stage;
             ReleaseActionFocus();
             return;
@@ -271,9 +318,19 @@ public partial class TacticsControls : Control
             _attackButton.Disabled = !pawn.CanAttack;
         }
 
+        if (_magicButton is not null)
+        {
+            _magicButton.Disabled = !pawn.CanAttack;
+        }
+
         bool shouldShow = visible && pawn.CanAct();
         bool wasVisible = _actionsContainer.Visible;
         _actionsContainer.Visible = shouldShow;
+
+        if (!shouldShow || stage is not (PlayerTurnStage.SelectSpell or PlayerTurnStage.DisplaySpellTargets or PlayerTurnStage.SelectSpellTarget))
+        {
+            HideSpellPicker();
+        }
 
         if (shouldShow && stage == PlayerTurnStage.ShowActions)
         {
@@ -282,7 +339,7 @@ public partial class TacticsControls : Control
                 GrabFirstEnabledActionFocus();
             }
         }
-        else if (!shouldShow || stage is PlayerTurnStage.SelectLocation or PlayerTurnStage.SelectAttackTarget)
+        else if (!shouldShow || stage is PlayerTurnStage.SelectLocation or PlayerTurnStage.SelectAttackTarget or PlayerTurnStage.SelectSpellTarget)
         {
             ReleaseActionFocus();
         }
@@ -450,6 +507,112 @@ public partial class TacticsControls : Control
         }
     }
 
+    public void SelectSpell()
+    {
+        if (_session is null)
+        {
+            return;
+        }
+
+        SetActionsMenuVisibility(true, _session.CurrPawn);
+        if (_spellPickerPanel is not null
+            && (!_spellPickerPanel.Visible
+                || _spellPickerPawn != _session.CurrPawn
+                || _spellPickerGrimoireState != _session.GrimoireMode))
+        {
+            RefreshSpellPicker();
+        }
+    }
+
+    public void SelectSpellTarget()
+    {
+        if (_session is null || _session.Arena is null)
+        {
+            return;
+        }
+
+        TacticsPawn? caster = _session.CurrPawn;
+        SpellDefinition? spell = _session.SelectedSpell;
+        if (caster is null || !GodotObject.IsInstanceValid(caster) || spell is null)
+        {
+            _session.PlayerStage = PlayerTurnStage.SelectSpell;
+            return;
+        }
+
+        _tileMarkersDirty = true;
+        SetActionsMenuVisibility(true, caster);
+
+        (_, TacticsTile? tile) = GetHoveredPawnAndTile();
+        TacticsPawn? occupier = tile is not null && GodotObject.IsInstanceValid(tile)
+            ? tile.GetTileOccupier()
+            : null;
+        bool hasLivingOccupier = occupier is not null
+            && GodotObject.IsInstanceValid(occupier)
+            && occupier.IsAlive();
+
+        if (_hoveredAttackPawn is not null
+            && GodotObject.IsInstanceValid(_hoveredAttackPawn)
+            && _hoveredAttackPawn != occupier
+            && _hoveredAttackPawn != caster
+            && _hoveredAttackPawn != CurrPawn
+            && !_hoveredAttackPawn.PawnHudEnabled)
+        {
+            _hoveredAttackPawn.ShowPawnStats(false);
+        }
+
+        if (hasLivingOccupier && occupier != caster && occupier != CurrPawn)
+        {
+            occupier!.ShowPawnStats(true);
+            _hoveredAttackPawn = occupier;
+        }
+        else
+        {
+            _hoveredAttackPawn = null;
+        }
+
+        _session.Arena.ClearSpellAreaPreview();
+
+        TacticsTile? casterTile = caster.GetTile();
+        bool isTileInRange = tile is not null && GodotObject.IsInstanceValid(tile) && tile.SpellTargetable;
+
+        if (isTileInRange)
+        {
+            if (spell.AreaShape is SpellAreaShape.AllEnemies or SpellAreaShape.AllAllies)
+            {
+                List<TacticsTile> sideTiles = CollectSideTilesForPreview(caster, spell.AreaShape == SpellAreaShape.AllAllies);
+                if (sideTiles.Count > 0)
+                {
+                    _session.Arena.MarkSpellAreaPreview(sideTiles, spell.IsBeneficial);
+                }
+            }
+            else if (spell.AreaShape == SpellAreaShape.Self)
+            {
+                if (casterTile is not null)
+                {
+                    _session.Arena.MarkSpellAreaPreview(new List<TacticsTile> { casterTile }, spell.IsBeneficial);
+                }
+            }
+            else
+            {
+                List<TacticsTile> previewTiles = _session.Arena.GetTilesInArea(tile!, spell.AoeRadius, spell.AreaShape, casterTile);
+                _session.Arena.MarkSpellAreaPreview(previewTiles, spell.IsBeneficial);
+            }
+        }
+
+        bool isValidTarget = isTileInRange
+            && (spell.EffectType != SpellEffectType.Teleport || !tile!.IsTaken());
+
+        if (Input.IsActionJustPressed("ui_accept") && isValidTarget)
+        {
+            _session.SpellTargetTile = tile;
+            _session.CameraTarget = tile;
+            Color pulseColor = VfxPalettes.Get(spell.Theme).Primary;
+            _session.Vfx?.PlayTilePulse(tile!.GlobalPosition, pulseColor);
+            HideSpellPicker();
+            _session.PlayerStage = PlayerTurnStage.CastSpell;
+        }
+    }
+
     private void OnMovePressed()
     {
         if (!CanTriggerActionButton() || !_session!.CurrPawn!.CanMove)
@@ -457,6 +620,9 @@ public partial class TacticsControls : Control
             return;
         }
 
+        HideSpellPicker();
+        _session.SelectedSpell = null;
+        _session.SpellTargetTile = null;
         ClearHoveredAttackTarget();
         if (CurrPawn is not null && GodotObject.IsInstanceValid(CurrPawn))
         {
@@ -481,9 +647,40 @@ public partial class TacticsControls : Control
             return;
         }
 
+        HideSpellPicker();
+        _session.SelectedSpell = null;
+        _session.SpellTargetTile = null;
         _tileMarkersDirty = true;
         GetViewport()?.GuiReleaseFocus();
         _session.PlayerStage = PlayerTurnStage.DisplayTargets;
+    }
+
+    private void OnMagicPressed()
+    {
+        if (!CanTriggerActionButton() || !_session!.CurrPawn!.CanAttack)
+        {
+            return;
+        }
+
+        ClearHoveredAttackTarget();
+        if (CurrPawn is not null && GodotObject.IsInstanceValid(CurrPawn))
+        {
+            CurrPawn.ShowPawnStats(false);
+        }
+
+        CurrPawn = null;
+        if (_session.DisplayOpponentStats)
+        {
+            _session.DisplayOpponentStats = false;
+        }
+
+        _session.SelectedSpell = null;
+        _session.SpellTargetTile = null;
+        _session.Arena?.ResetAllTileMarkers();
+        _tileMarkersDirty = true;
+        GetViewport()?.GuiReleaseFocus();
+        _session.PlayerStage = PlayerTurnStage.SelectSpell;
+        RefreshSpellPicker();
     }
 
     private void OnWaitPressed()
@@ -493,8 +690,11 @@ public partial class TacticsControls : Control
             return;
         }
 
+        HideSpellPicker();
+        _session!.SelectedSpell = null;
+        _session.SpellTargetTile = null;
         ClearHoveredAttackTarget();
-        if (_session!.DisplayOpponentStats)
+        if (_session.DisplayOpponentStats)
         {
             _session.DisplayOpponentStats = false;
         }
@@ -512,6 +712,9 @@ public partial class TacticsControls : Control
             return;
         }
 
+        HideSpellPicker();
+        _session.SelectedSpell = null;
+        _session.SpellTargetTile = null;
         ClearHoveredAttackTarget();
         if (CurrPawn is not null && GodotObject.IsInstanceValid(CurrPawn))
         {
@@ -550,9 +753,32 @@ public partial class TacticsControls : Control
 
         _tileMarkersDirty = true;
         GetViewport()?.GuiReleaseFocus();
-        _session.PlayerStage = _session.PlayerStage > PlayerTurnStage.ShowActions
-            ? PlayerTurnStage.ShowActions
-            : PlayerTurnStage.SelectPawn;
+
+        switch (_session.PlayerStage)
+        {
+            case PlayerTurnStage.SelectSpellTarget:
+            case PlayerTurnStage.DisplaySpellTargets:
+                _session.Arena?.ResetAllTileMarkers();
+                _session.SelectedSpell = null;
+                _session.SpellTargetTile = null;
+                _session.PlayerStage = PlayerTurnStage.SelectSpell;
+                RefreshSpellPicker();
+                break;
+            case PlayerTurnStage.SelectSpell:
+                HideSpellPicker();
+                _session.SelectedSpell = null;
+                _session.SpellTargetTile = null;
+                _session.PlayerStage = PlayerTurnStage.ShowActions;
+                break;
+            default:
+                HideSpellPicker();
+                _session.SelectedSpell = null;
+                _session.SpellTargetTile = null;
+                _session.PlayerStage = _session.PlayerStage > PlayerTurnStage.ShowActions
+                    ? PlayerTurnStage.ShowActions
+                    : PlayerTurnStage.SelectPawn;
+                break;
+        }
     }
 
     private bool CanTriggerActionButton()
@@ -564,7 +790,10 @@ public partial class TacticsControls : Control
                 or PlayerTurnStage.ShowMovements
                 or PlayerTurnStage.SelectLocation
                 or PlayerTurnStage.DisplayTargets
-                or PlayerTurnStage.SelectAttackTarget;
+                or PlayerTurnStage.SelectAttackTarget
+                or PlayerTurnStage.SelectSpell
+                or PlayerTurnStage.DisplaySpellTargets
+                or PlayerTurnStage.SelectSpellTarget;
     }
 
     private void GrabFirstEnabledActionFocus()
@@ -655,9 +884,10 @@ public partial class TacticsControls : Control
 
     private Button[] CollectActionButtons()
     {
-        var buttons = new List<Button>(5);
+        var buttons = new List<Button>(6);
         if (_moveButton is not null) buttons.Add(_moveButton);
         if (_attackButton is not null) buttons.Add(_attackButton);
+        if (_magicButton is not null) buttons.Add(_magicButton);
         if (_waitButton is not null) buttons.Add(_waitButton);
         if (_skipTurnButton is not null) buttons.Add(_skipTurnButton);
         if (_cancelButton is not null) buttons.Add(_cancelButton);
@@ -668,6 +898,7 @@ public partial class TacticsControls : Control
     {
         if (_moveButton is not null) _moveButton.Pressed += OnMovePressed;
         if (_attackButton is not null) _attackButton.Pressed += OnAttackPressed;
+        if (_magicButton is not null) _magicButton.Pressed += OnMagicPressed;
         if (_waitButton is not null) _waitButton.Pressed += OnWaitPressed;
         if (_skipTurnButton is not null) _skipTurnButton.Pressed += OnSkipTurnPressed;
         if (_cancelButton is not null) _cancelButton.Pressed += OnCancelPressed;
@@ -677,8 +908,297 @@ public partial class TacticsControls : Control
     {
         if (_moveButton is not null) _moveButton.Pressed -= OnMovePressed;
         if (_attackButton is not null) _attackButton.Pressed -= OnAttackPressed;
+        if (_magicButton is not null) _magicButton.Pressed -= OnMagicPressed;
         if (_waitButton is not null) _waitButton.Pressed -= OnWaitPressed;
         if (_skipTurnButton is not null) _skipTurnButton.Pressed -= OnSkipTurnPressed;
         if (_cancelButton is not null) _cancelButton.Pressed -= OnCancelPressed;
+    }
+
+    private void BuildSpellPickerUi()
+    {
+        var panelStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0.07f, 0.08f, 0.13f, 0.92f),
+            BorderColor = new Color(0.48f, 0.36f, 0.85f, 0.88f),
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 2,
+            CornerRadiusTopLeft = 8,
+            CornerRadiusTopRight = 8,
+            CornerRadiusBottomLeft = 8,
+            CornerRadiusBottomRight = 8,
+            ContentMarginLeft = 10,
+            ContentMarginTop = 10,
+            ContentMarginRight = 10,
+            ContentMarginBottom = 10
+        };
+
+        _spellPickerPanel = new PanelContainer
+        {
+            Name = "SpellPicker",
+            Visible = false,
+            CustomMinimumSize = new Vector2(360, 420),
+            SizeFlagsVertical = SizeFlags.ShrinkEnd,
+            MouseFilter = MouseFilterEnum.Stop
+        };
+        _spellPickerPanel.AddThemeStyleboxOverride("panel", panelStyle);
+
+        if (_hbox is not null)
+        {
+            _hbox.AddChild(_spellPickerPanel);
+            if (_hbox.GetChildCount() >= 2)
+            {
+                _hbox.MoveChild(_spellPickerPanel, 1);
+            }
+        }
+        else
+        {
+            AddChild(_spellPickerPanel);
+        }
+
+        var rootVBox = new VBoxContainer();
+        rootVBox.AddThemeConstantOverride("separation", 6);
+        _spellPickerPanel.AddChild(rootVBox);
+
+        var headerRow = new HBoxContainer();
+        headerRow.AddThemeConstantOverride("separation", 8);
+        rootVBox.AddChild(headerRow);
+
+        _spellHeaderLabel = new Label
+        {
+            Text = "Magic / Skills",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _spellHeaderLabel.AddThemeFontSizeOverride("font_size", 15);
+        headerRow.AddChild(_spellHeaderLabel);
+
+        _grimoireToggleButton = new Button
+        {
+            Text = $"Grimoire (All {SpellBook.All.Count})",
+            ToggleMode = true,
+            CustomMinimumSize = new Vector2(148, 30),
+            TooltipText = $"Toggle all {SpellBook.All.Count} spells with free MP [G]",
+            MouseFilter = MouseFilterEnum.Stop
+        };
+        _grimoireToggleButton.AddThemeFontSizeOverride("font_size", 12);
+        _grimoireToggleButton.Toggled += OnGrimoireToggled;
+        headerRow.AddChild(_grimoireToggleButton);
+
+        var scroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(340, 310),
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        rootVBox.AddChild(scroll);
+
+        _spellListContainer = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _spellListContainer.AddThemeConstantOverride("separation", 4);
+        scroll.AddChild(_spellListContainer);
+
+        _spellDescLabel = new Label
+        {
+            Text = "Select a spell or skill.",
+            CustomMinimumSize = new Vector2(340, 48),
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _spellDescLabel.AddThemeFontSizeOverride("font_size", 12);
+        _spellDescLabel.Modulate = new Color(0.84f, 0.88f, 0.96f);
+        rootVBox.AddChild(_spellDescLabel);
+    }
+
+    private void OnGrimoireToggled(bool pressed)
+    {
+        SetGrimoireMode(pressed);
+    }
+
+    private void SetGrimoireMode(bool enabled)
+    {
+        if (_session is null)
+        {
+            return;
+        }
+
+        _session.GrimoireMode = enabled;
+        if (_grimoireToggleButton is not null)
+        {
+            _grimoireToggleButton.SetPressedNoSignal(enabled);
+            _grimoireToggleButton.Text = enabled
+                ? $"Grimoire: ALL {SpellBook.All.Count}"
+                : $"Grimoire (All {SpellBook.All.Count})";
+        }
+
+        if (_spellPickerPanel is { Visible: true } || _session.PlayerStage == PlayerTurnStage.SelectSpell)
+        {
+            RefreshSpellPicker();
+        }
+    }
+
+    private void RefreshSpellPicker()
+    {
+        if (_session is null
+            || _spellPickerPanel is null
+            || _spellListContainer is null
+            || _spellHeaderLabel is null
+            || _spellDescLabel is null)
+        {
+            return;
+        }
+
+        TacticsPawn? pawn = _session.CurrPawn;
+        if (pawn is null || !GodotObject.IsInstanceValid(pawn))
+        {
+            HideSpellPicker();
+            return;
+        }
+
+        _spellPickerPawn = pawn;
+        _spellPickerGrimoireState = _session.GrimoireMode;
+
+        if (_grimoireToggleButton is not null)
+        {
+            _grimoireToggleButton.SetPressedNoSignal(_session.GrimoireMode);
+            _grimoireToggleButton.Text = _session.GrimoireMode
+                ? $"Grimoire: ALL {SpellBook.All.Count}"
+                : $"Grimoire (All {SpellBook.All.Count})";
+        }
+
+        string unitName = !string.IsNullOrEmpty(pawn.Stats.OverrideName)
+            ? pawn.Stats.OverrideName
+            : (!string.IsNullOrEmpty(pawn.ExpertiseName) ? pawn.ExpertiseName : pawn.Name.ToString());
+        _spellHeaderLabel.Text = $"{unitName}  MP: {pawn.Stats.CurrMp}/{pawn.Stats.MaxMp}";
+
+        foreach (Node child in _spellListContainer.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        IEnumerable<SpellDefinition> spells = _session.GrimoireMode
+            ? SpellBook.All
+            : SpellBook.GetForExpertise(pawn.ExpertiseName);
+
+        int count = 0;
+        foreach (SpellDefinition spell in spells)
+        {
+            count++;
+            bool canAfford = _session.GrimoireMode || pawn.Stats.CurrMp >= spell.MpCost;
+            string mpText = _session.GrimoireMode ? "FREE" : $"{spell.MpCost} MP";
+            var button = new Button
+            {
+                Text = $"{spell.Name}  [{mpText}]  (R:{spell.Range} {spell.AreaShape})",
+                CustomMinimumSize = new Vector2(320, 34),
+                Alignment = HorizontalAlignment.Left,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                Disabled = !canAfford,
+                MouseFilter = MouseFilterEnum.Stop,
+                MouseDefaultCursorShape = CursorShape.PointingHand
+            };
+            button.AddThemeFontSizeOverride("font_size", 13);
+
+            Color accent = VfxPalettes.Get(spell.Theme).Primary;
+            button.SelfModulate = accent.Lerp(Colors.White, 0.45f);
+
+            SpellDefinition capturedSpell = spell;
+            button.Pressed += () => OnSpellChosen(capturedSpell);
+            button.MouseEntered += () => UpdateSpellDescription(capturedSpell);
+            button.FocusEntered += () => UpdateSpellDescription(capturedSpell);
+
+            _spellListContainer.AddChild(button);
+        }
+
+        _spellDescLabel.Text = count > 0
+            ? (_session.GrimoireMode
+                ? $"Grimoire active: {count} spells unlocked (0 MP). Pick a spell!"
+                : $"{count} class spells available. Press [G] for Grimoire (All {SpellBook.All.Count}).")
+            : $"No class spells for this unit. Press [G] to open Grimoire (All {SpellBook.All.Count})!";
+
+        _spellPickerPanel.Visible = true;
+    }
+
+    private void OnSpellChosen(SpellDefinition spell)
+    {
+        if (_session is null || _session.CurrPawn is null || !GodotObject.IsInstanceValid(_session.CurrPawn))
+        {
+            return;
+        }
+
+        if (!_session.GrimoireMode && _session.CurrPawn.Stats.CurrMp < spell.MpCost)
+        {
+            return;
+        }
+
+        _session.SelectedSpell = spell;
+        _session.SpellTargetTile = null;
+        UpdateSpellDescription(spell);
+        _tileMarkersDirty = true;
+        GetViewport()?.GuiReleaseFocus();
+        _session.PlayerStage = PlayerTurnStage.DisplaySpellTargets;
+    }
+
+    private void UpdateSpellDescription(SpellDefinition spell)
+    {
+        if (_spellDescLabel is null)
+        {
+            return;
+        }
+
+        string statusPart = spell.StatusApplied != StatusEffectType.None
+            ? $" | {spell.StatusApplied} ({spell.StatusDuration}t)"
+            : string.Empty;
+        _spellDescLabel.Text = $"{spell.Description}\nPow:{spell.Power} | Rng:{spell.Range} | AoE:{spell.AreaShape}({spell.AoeRadius}){statusPart}";
+    }
+
+    private void HideSpellPicker()
+    {
+        if (_spellPickerPanel is not null)
+        {
+            _spellPickerPanel.Visible = false;
+        }
+
+        _spellPickerPawn = null;
+    }
+
+    private List<TacticsTile> CollectSideTilesForPreview(TacticsPawn caster, bool sameSide)
+    {
+        var tiles = new List<TacticsTile>();
+        Node? rootNode = caster.GetParent()?.GetParent();
+        Node? casterSide = caster.GetParent();
+        if (rootNode is null || casterSide is null)
+        {
+            return tiles;
+        }
+
+        foreach (Node side in rootNode.GetChildren())
+        {
+            if (side is not TacticsParticipant)
+            {
+                continue;
+            }
+
+            bool isSame = side == casterSide;
+            if (isSame != sameSide)
+            {
+                continue;
+            }
+
+            foreach (Node child in side.GetChildren())
+            {
+                if (child is TacticsPawn pawn && pawn.IsAlive())
+                {
+                    TacticsTile? pt = pawn.GetTile();
+                    if (pt is not null && !tiles.Contains(pt))
+                    {
+                        tiles.Add(pt);
+                    }
+                }
+            }
+        }
+
+        return tiles;
     }
 }

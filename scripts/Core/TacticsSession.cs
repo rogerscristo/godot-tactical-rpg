@@ -4,6 +4,8 @@ using GodotTacticalRpg.Arena;
 using GodotTacticalRpg.Camera;
 using GodotTacticalRpg.Combat;
 using GodotTacticalRpg.Controls;
+using GodotTacticalRpg.Spells;
+using GodotTacticalRpg.Vfx;
 
 namespace GodotTacticalRpg.Core;
 
@@ -27,6 +29,7 @@ public sealed class TacticsSession
     public TacticsControls? Controls { get; set; }
     public TacticsArena? Arena { get; set; }
     public TacticsParticipant? Participant { get; set; }
+    public VfxManager? Vfx { get; set; }
 
     // Pure data configs (assigned by bound controllers)
     public InputCaptureResource? InputConfig { get; set; }
@@ -123,6 +126,9 @@ public sealed class TacticsSession
     }
 
     public TacticsPawn? AttackablePawn { get; set; }
+    public SpellDefinition? SelectedSpell { get; set; }
+    public TacticsTile? SpellTargetTile { get; set; }
+    public bool GrimoireMode { get; set; }
     public Node? TargetsNode { get; set; }
     public bool TurnJustStarted { get; set; } = true;
 
@@ -157,8 +163,11 @@ public sealed class TacticsSession
     {
         Arena = null;
         Participant = null;
+        Vfx = null;
         CurrPawn = null;
         AttackablePawn = null;
+        SelectedSpell = null;
+        SpellTargetTile = null;
         TargetsNode = null;
         CameraTarget = null;
         PlayerStage = PlayerTurnStage.SelectPawn;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Godot;
 using GodotTacticalRpg.Combat;
 using GodotTacticalRpg.Core;
+using GodotTacticalRpg.Spells;
 
 namespace GodotTacticalRpg.Arena;
 
@@ -325,6 +326,179 @@ public partial class TacticsArena : Node3D
             t.Attackable = t == root ||
                 (t.PathfindingDistance > 0.0f && t.PathfindingDistance <= maxDistance);
         }
+    }
+
+    /// <summary>
+    /// Marks tiles within <paramref name="maxDistance"/> (or <paramref name="root"/>) as spell-targetable.
+    /// </summary>
+    public void MarkSpellRangeTiles(TacticsTile? root, float maxDistance, bool isBeneficial)
+    {
+        foreach (TacticsTile t in _tiles)
+        {
+            t.SpellIsBeneficial = isBeneficial;
+            t.SpellTargetable = t == root ||
+                (t.PathfindingDistance > 0.0f && t.PathfindingDistance <= maxDistance);
+        }
+    }
+
+    /// <summary>
+    /// Clears spell AoE preview highlights across all tiles.
+    /// </summary>
+    public void ClearSpellAreaPreview()
+    {
+        foreach (TacticsTile t in _tiles)
+        {
+            t.SpellAreaPreview = false;
+        }
+    }
+
+    /// <summary>
+    /// Highlights all <paramref name="previewTiles"/> as the active spell area of effect.
+    /// </summary>
+    public void MarkSpellAreaPreview(IReadOnlyList<TacticsTile> previewTiles, bool isBeneficial)
+    {
+        ClearSpellAreaPreview();
+        foreach (TacticsTile t in previewTiles)
+        {
+            t.SpellIsBeneficial = isBeneficial;
+            t.SpellAreaPreview = true;
+        }
+    }
+
+    /// <summary>
+    /// Computes all arena tiles affected by a spell centered at <paramref name="center"/>.
+    /// </summary>
+    public List<TacticsTile> GetTilesInArea(
+        TacticsTile center,
+        int radius,
+        SpellAreaShape shape,
+        TacticsTile? casterTile = null)
+    {
+        var result = new List<TacticsTile>();
+
+        switch (shape)
+        {
+            case SpellAreaShape.Single:
+            case SpellAreaShape.AllEnemies:
+            case SpellAreaShape.AllAllies:
+                result.Add(center);
+                return result;
+
+            case SpellAreaShape.Self:
+                result.Add(casterTile ?? center);
+                return result;
+
+            case SpellAreaShape.Diamond:
+                foreach (TacticsTile t in _tiles)
+                {
+                    float dx = Mathf.Abs(t.GlobalPosition.X - center.GlobalPosition.X);
+                    float dz = Mathf.Abs(t.GlobalPosition.Z - center.GlobalPosition.Z);
+                    float dy = Mathf.Abs(t.GlobalPosition.Y - center.GlobalPosition.Y);
+                    int manhattan = Mathf.RoundToInt(dx + dz);
+                    if (manhattan <= radius && dy <= 3.5f)
+                    {
+                        result.Add(t);
+                    }
+                }
+                break;
+
+            case SpellAreaShape.Cross:
+                foreach (TacticsTile t in _tiles)
+                {
+                    float dx = Mathf.Abs(t.GlobalPosition.X - center.GlobalPosition.X);
+                    float dz = Mathf.Abs(t.GlobalPosition.Z - center.GlobalPosition.Z);
+                    float dy = Mathf.Abs(t.GlobalPosition.Y - center.GlobalPosition.Y);
+                    int manhattan = Mathf.RoundToInt(dx + dz);
+                    if ((dx < 0.45f || dz < 0.45f) && manhattan <= radius && dy <= 3.5f)
+                    {
+                        result.Add(t);
+                    }
+                }
+                break;
+
+            case SpellAreaShape.Ring:
+                if (radius <= 0)
+                {
+                    result.Add(center);
+                    return result;
+                }
+
+                foreach (TacticsTile t in _tiles)
+                {
+                    float dx = Mathf.Abs(t.GlobalPosition.X - center.GlobalPosition.X);
+                    float dz = Mathf.Abs(t.GlobalPosition.Z - center.GlobalPosition.Z);
+                    float dy = Mathf.Abs(t.GlobalPosition.Y - center.GlobalPosition.Y);
+                    int manhattan = Mathf.RoundToInt(dx + dz);
+                    bool inRing = radius == 1
+                        ? manhattan >= 1 && manhattan <= radius
+                        : manhattan == radius;
+                    if (inRing && dy <= 3.5f)
+                    {
+                        result.Add(t);
+                    }
+                }
+                break;
+
+            case SpellAreaShape.Line:
+                if (casterTile is null || casterTile == center)
+                {
+                    result.Add(center);
+                    return result;
+                }
+
+                float rawDx = center.GlobalPosition.X - casterTile.GlobalPosition.X;
+                float rawDz = center.GlobalPosition.Z - casterTile.GlobalPosition.Z;
+                int stepX = 0;
+                int stepZ = 0;
+                if (Mathf.Abs(rawDx) >= Mathf.Abs(rawDz))
+                {
+                    stepX = rawDx >= 0.0f ? 1 : -1;
+                }
+                else
+                {
+                    stepZ = rawDz >= 0.0f ? 1 : -1;
+                }
+
+                int length = Mathf.Max(radius, 3);
+                int distToCenter = Mathf.Max(
+                    1,
+                    Mathf.RoundToInt(Mathf.Abs(rawDx) * Mathf.Abs(stepX) + Mathf.Abs(rawDz) * Mathf.Abs(stepZ)));
+                int startStep = distToCenter > length ? distToCenter - length + 1 : 1;
+
+                for (int i = startStep; i < startStep + length; i++)
+                {
+                    float targetX = casterTile.GlobalPosition.X + i * stepX;
+                    float targetZ = casterTile.GlobalPosition.Z + i * stepZ;
+                    TacticsTile? bestTile = null;
+                    float bestDy = float.MaxValue;
+
+                    foreach (TacticsTile t in _tiles)
+                    {
+                        float dy = Mathf.Abs(t.GlobalPosition.Y - center.GlobalPosition.Y);
+                        if (Mathf.Abs(t.GlobalPosition.X - targetX) < 0.45f
+                            && Mathf.Abs(t.GlobalPosition.Z - targetZ) < 0.45f
+                            && dy <= 3.5f
+                            && dy < bestDy)
+                        {
+                            bestDy = dy;
+                            bestTile = t;
+                        }
+                    }
+
+                    if (bestTile is not null && !result.Contains(bestTile))
+                    {
+                        result.Add(bestTile);
+                    }
+                }
+                break;
+        }
+
+        if (result.Count == 0)
+        {
+            result.Add(center);
+        }
+
+        return result;
     }
 
     private Node3D? GetTilesNode()

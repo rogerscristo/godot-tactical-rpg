@@ -30,11 +30,27 @@ public static class TacticsConfig
     private static readonly Lazy<StandardMaterial3D> HoverAttackableMaterialLazy =
         new(() => CreateMaterial("ff4242BF"));
 
+    private static readonly Lazy<StandardMaterial3D> SpellRangeMaterialLazy =
+        new(() => CreateMaterial("7a3cffB0"));
+
+    private static readonly Lazy<StandardMaterial3D> SpellAoEMaterialLazy =
+        new(() => CreateMaterial("ffb800D0"));
+
+    private static readonly Lazy<StandardMaterial3D> HealRangeMaterialLazy =
+        new(() => CreateMaterial("22cc88B0"));
+
+    private static readonly Lazy<StandardMaterial3D> HealAoEMaterialLazy =
+        new(() => CreateMaterial("55ffaaD0"));
+
     public static StandardMaterial3D HoverMaterial => HoverMaterialLazy.Value;
     public static StandardMaterial3D ReachableMaterial => ReachableMaterialLazy.Value;
     public static StandardMaterial3D ReachableHoverMaterial => ReachableHoverMaterialLazy.Value;
     public static StandardMaterial3D AttackableMaterial => AttackableMaterialLazy.Value;
     public static StandardMaterial3D HoverAttackableMaterial => HoverAttackableMaterialLazy.Value;
+    public static StandardMaterial3D SpellRangeMaterial => SpellRangeMaterialLazy.Value;
+    public static StandardMaterial3D SpellAoEMaterial => SpellAoEMaterialLazy.Value;
+    public static StandardMaterial3D HealRangeMaterial => HealRangeMaterialLazy.Value;
+    public static StandardMaterial3D HealAoEMaterial => HealAoEMaterialLazy.Value;
 
     public static StandardMaterial3D CreateMaterial(
         string colorHex,

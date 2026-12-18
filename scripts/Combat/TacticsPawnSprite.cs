@@ -17,8 +17,16 @@ public partial class TacticsPawnSprite : Sprite3D
     private Label3D _nameLabel = null!;
     private Label3D _healthLabel = null!;
     private AnimationNodeStateMachinePlayback? _animator;
+    private bool _unableToAct;
+    private Tween? _flashTween;
 
     public int CurrFrame { get; set; }
+
+    public override void _ExitTree()
+    {
+        _flashTween?.Kill();
+        _flashTween = null;
+    }
 
     public override void _Ready()
     {
@@ -131,7 +139,32 @@ public partial class TacticsPawnSprite : Sprite3D
 
     public void SetUnableToActTint(bool unableToAct)
     {
-        Modulate = unableToAct
+        _unableToAct = unableToAct;
+        if (_flashTween is null || !_flashTween.IsRunning())
+        {
+            Modulate = GetBaseTint();
+        }
+    }
+
+    public void FlashColor(Color tint, float duration = 0.28f)
+    {
+        _flashTween?.Kill();
+        Modulate = tint;
+        _flashTween = CreateTween();
+        _flashTween
+            .TweenProperty(this, "modulate", GetBaseTint(), Mathf.Max(0.05f, duration))
+            .SetTrans(Tween.TransitionType.Quad)
+            .SetEase(Tween.EaseType.Out);
+        _flashTween.TweenCallback(Callable.From(() =>
+        {
+            Modulate = GetBaseTint();
+            _flashTween = null;
+        }));
+    }
+
+    private Color GetBaseTint()
+    {
+        return _unableToAct
             ? new Color(0.5f, 0.5f, 0.5f)
             : new Color(1.0f, 1.0f, 1.0f);
     }

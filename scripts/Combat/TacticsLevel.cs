@@ -1,6 +1,7 @@
 using Godot;
 using GodotTacticalRpg.Arena;
 using GodotTacticalRpg.Core;
+using GodotTacticalRpg.Vfx;
 
 namespace GodotTacticalRpg.Combat;
 
@@ -23,6 +24,7 @@ public partial class TacticsLevel : Node3D
     private TacticsPlayer _player = null!;
     private TacticsOpponent _opponent = null!;
     private TacticsArena _arena = null!;
+    private VfxManager? _vfxManager;
     private LevelTurnStage _turnStage = LevelTurnStage.Init;
     private bool? _lastTurnWasPlayer;
 
@@ -45,8 +47,30 @@ public partial class TacticsLevel : Node3D
 
         _arena.ConfigureTiles();
         _arena.BindSession(_session);
+
+        _vfxManager = GetNodeOrNull<VfxManager>("VfxManager");
+        if (_vfxManager is null)
+        {
+            _vfxManager = new VfxManager { Name = "VfxManager" };
+            AddChild(_vfxManager);
+        }
+
+        _vfxManager.BindSession(_session);
         _participant.BindSession(_session);
+        PropagateSessionToPawns(_player, _session);
+        PropagateSessionToPawns(_opponent, _session);
         _session.BoundaryRadius = CameraBoundaryRadius;
+    }
+
+    private static void PropagateSessionToPawns(Node sideNode, TacticsSession session)
+    {
+        foreach (Node child in sideNode.GetChildren())
+        {
+            if (child is TacticsPawn pawn)
+            {
+                pawn.Session = session;
+            }
+        }
     }
 
     public override void _PhysicsProcess(double delta)

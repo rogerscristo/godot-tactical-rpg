@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Godot;
 using GodotTacticalRpg.Arena;
 using GodotTacticalRpg.Core;
+using GodotTacticalRpg.Spells;
 
 namespace GodotTacticalRpg.Combat;
 
@@ -116,6 +117,34 @@ public partial class TacticsPlayer : TacticsParticipant
         Arena.ProcessSurroundingTiles(rootTile, maxHeight);
         Arena.MarkAttackableTiles(rootTile, p.Stats.AttackRange);
         Session.PlayerStage = PlayerTurnStage.SelectAttackTarget;
+    }
+
+    public void DisplaySpellTargets()
+    {
+        if (Session is null || Arena is null)
+        {
+            return;
+        }
+
+        Arena.ResetAllTileMarkers();
+        TacticsPawn? p = Session.CurrPawn;
+        SpellDefinition? spell = Session.SelectedSpell;
+        if (p is null || spell is null)
+        {
+            Session.PlayerStage = PlayerTurnStage.SelectSpell;
+            return;
+        }
+
+        Session.DisplayOpponentStats = !spell.IsBeneficial;
+        Session.CameraTarget = p;
+
+        TacticsTile? rootTile = p.GetTile();
+        Arena.ProcessSurroundingTiles(rootTile, 3.0f);
+        float range = spell.AreaShape is SpellAreaShape.AllEnemies or SpellAreaShape.AllAllies
+            ? Mathf.Max(spell.Range, 99)
+            : spell.Range;
+        Arena.MarkSpellRangeTiles(rootTile, range, spell.IsBeneficial);
+        Session.PlayerStage = PlayerTurnStage.SelectSpellTarget;
     }
 
     public void MovePawn()
