@@ -1,16 +1,16 @@
 [gd_resource type="Resource" script_class="StatsResource" load_steps=2 format=3 uid="uid://1fetqfwxu88y"]
 
-[ext_resource type="Script" path="res://data/models/world/stats/stats_res.gd" id="1_ednwr"]
+[ext_resource type="Script" path="res://scripts/Stats/StatsResource.cs" id="1_ednwr"]
 
 [resource]
 script = ExtResource("1_ednwr")
-override_name = ""
-expertise = "Archer"
-strategy = 3
-level = 1
-sprite = "res://assets/textures/actor/character/chr_pawn_archer.png"
-movement = 5
-jump = 3.0
-max_health = 35
-attack_range = 6
-attack_power = 10
+OverrideName = ""
+Expertise = "Archer"
+Strategy = 3
+Level = 1
+Sprite = "res://assets/textures/actor/character/chr_pawn_archer.png"
+Movement = 5
+Jump = 3.0
+MaxHealth = 35
+AttackRange = 6
+AttackPower = 10

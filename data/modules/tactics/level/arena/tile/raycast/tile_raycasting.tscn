@@ -1,6 +1,6 @@
 [gd_scene load_steps=2 format=3 uid="uid://bta1r8ye4k0ui"]
 
-[ext_resource type="Script" path="res://data/modules/tactics/level/arena/tile/raycast/tile_raycasting.gd" id="1_o5st5"]
+[ext_resource type="Script" path="res://scripts/Arena/TacticsTileRaycast.cs" id="1_o5st5"]
 
 [node name="RayCasting" type="Node3D"]
 script = ExtResource("1_o5st5")

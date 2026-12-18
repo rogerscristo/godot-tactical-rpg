@@ -1,10 +1,8 @@
-[gd_scene load_steps=5 format=3 uid="uid://bmyhbnmo3jhkv"]
+[gd_scene load_steps=4 format=3 uid="uid://bmyhbnmo3jhkv"]
 
-[ext_resource type="Script" path="res://data/main.gd" id="1_pra24"]
+[ext_resource type="Script" path="res://scripts/Main.cs" id="1_pra24"]
 [ext_resource type="PackedScene" uid="uid://1ujfoei6r514" path="res://data/modules/tactics/camera/camera.tscn" id="2_j6uwt"]
 [ext_resource type="PackedScene" uid="uid://bky8ul2628kxw" path="res://data/modules/tactics/controls/controls.tscn" id="3_swndv"]
-
-[sub_resource type="ImageTexture" id="ImageTexture_sa2p4"]
 
 [node name="Main" type="Node"]
 script = ExtResource("1_pra24")
@@ -31,10 +29,9 @@ anchor_bottom = 1.0
 [node name="LoadMap0" type="Button" parent="UI/MapSelector"]
 layout_mode = 2
 text = "Map 1"
-icon = SubResource("ImageTexture_sa2p4")
 
 [node name="TacticsControls" parent="." instance=ExtResource("3_swndv")]
 
 [node name="World" type="Node3D" parent="."]
 
-[connection signal="pressed" from="UI/MapSelector/LoadMap0" to="." method="_on_load_map_0_pressed"]
+[connection signal="pressed" from="UI/MapSelector/LoadMap0" to="." method="OnLoadMap0Pressed"]
